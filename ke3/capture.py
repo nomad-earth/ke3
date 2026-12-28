@@ -26,11 +26,21 @@ SUSPECT = (
 )
 
 
-def redact(text: str) -> str:
-    """令牌脱敏：日志、runs.reason、文件名都不许出现令牌形态（B8 / I8）。"""
+def redact(text: str, keep=()) -> str:
+    """令牌脱敏：日志、runs.reason、文件名都不许出现令牌形态（B8 / I8）。
+
+    keep 里放不当密的标识（源 id 之类）：脱敏只打真令牌，不许把台账里的
+    source_id 打成 ***——诊断事故时看不出是哪个源，比不脱敏更难用。
+    """
     t = str(text or "")
+    # 先把要保留的标识换成占位符，脱敏后再放回
+    keep = [k for k in dict.fromkeys(keep) if k and k in t]
+    for i, k in enumerate(keep):
+        t = t.replace(k, f"\x00KEEP{i}\x00")
     t = re.sub(r"(token|key|secret|passwd|password|auth)=([^&\s\"']+)", r"\1=***", t, flags=re.I)
     t = re.sub(r"\b[A-Za-z0-9_-]{24,}\b", "***", t)
+    for i, k in enumerate(keep):
+        t = t.replace(f"\x00KEEP{i}\x00", k)
     return t
 
 

@@ -24,12 +24,12 @@ def _run_id(now: datetime) -> str:
     return now.strftime("%Y%m%dT%H%M%S%f")   # 到微秒：同秒两次运行也不许互相覆盖
 
 
-def _write_log(log_dir, rid: str, stage: str, result: str, reason: str) -> None:
+def _write_log(log_dir, rid: str, stage: str, result: str, reason: str, keep=()) -> None:
     if not log_dir:
         return
     d = Path(log_dir)
     d.mkdir(parents=True, exist_ok=True)
-    (d / f"{rid}.log").write_text(f"{stage} {result}: {redact(reason)}\n", encoding="utf-8")
+    (d / f"{rid}.log").write_text(f"{stage} {result}: {redact(reason, keep=keep)}\n", encoding="utf-8")
 
 
 def _parse_pub(s: str) -> datetime | None:
@@ -76,13 +76,14 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
         rid, n = f"{base}-{n}", n + 1
     started = now.isoformat(timespec="seconds")
     notes: list[str] = []
+    ids = [s["source_id"] for s in profile.active]   # 源 id 不当密，脱敏时保留
 
     def _fail(stage: str, reason: str) -> RunResult:
-        reason = redact(reason)
+        reason = redact(reason, keep=ids)
         state.apply([{"op": "log_run", "run_id": rid, "started": started,
                       "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                       "stage": stage, "result": "failed", "reason": reason}])
-        _write_log(log_dir, rid, stage, "failed", reason)
+        _write_log(log_dir, rid, stage, "failed", reason, keep=ids)
         return RunResult(rid, "failed", reason)
 
     # 0. 启动前硬检查：没源不跑；库里有账外源/地址漂移不跑
@@ -108,12 +109,16 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
     reuse_file = reuse_files[0] if len(reuse_files) == 1 else ""
 
     # 1. 抓取
+    # 单源故障隔离：一个源地址改错、返回 HTML 或坏 XML，只损失这个源，不许拖垮整期。
+    # 只有「全部源都失败」才算整轮失败——那种情况本身就说明网络或配置坏了。
     collected: list[dict] = []
+    src_errors: dict[str, str] = {}
     for src in profile.active:
         try:
             got = capture(src, fetcher)
-        except CaptureError as e:
-            return _fail("capture", f"{src['source_id']}：{e}")
+        except (CaptureError, Exception) as e:  # noqa: B014  解析器的锅也要隔离
+            src_errors[src["source_id"]] = str(e)
+            continue
         if got["blocked"]:
             notes.append(f"{src['source_id']} 拦下疑似注入 {len(got['blocked'])} 条")
         items = got["items"]
@@ -133,6 +138,13 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
         if got["empty"]:
             notes.append(f"{src['source_id']} 本日 0 条（书里保留占位）")
         collected += keep
+
+    if src_errors:
+        if len(src_errors) >= len(profile.active):
+            return _fail("capture", "全部源抓取失败：" +
+                         "；".join(f"{k}：{v}" for k, v in src_errors.items()))
+        notes.append(f"源抓取失败 {len(src_errors)} 个（本轮跳过，书里保留占位）：" +
+                     "；".join(f"{k}：{v}" for k, v in src_errors.items()))
 
     notes_skip: list[str] = []
     # 2. 去重（窗口起点：上次完整发送；没有就退回窗口长度。不读任何临时文件）
@@ -172,17 +184,20 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
                               "stage": "deliver", "result": "success", "reason": reason}])
             except ContractError as e:
                 return _fail("commit", str(e))
-            _write_log(log_dir, rid, "deliver", "success", reason)
+            _write_log(log_dir, rid, "deliver", "success", reason, keep=ids)
             return RunResult(rid, "success", reason, [str(reuse_file)])
         return _fail("dedup", "窗口内全是已推条目，本轮无新内容（不出一本空书）")
     # 无新增的源不许从书里消失：给占位条目（不进 delivered 账）
     has_fresh = {it["source_id"] for it in fresh}
     for src in profile.active:
         if src["source_id"] not in has_fresh:
+            err = src_errors.get(src["source_id"])
+            body = (f"该源本轮抓取失败，未纳入：{err}" if err
+                    else "该源今日没有新内容（0 条，或窗口内均已推送）。")
             fresh.append({"source_id": src["source_id"],
                           "item_key": f"placeholder:{issue_id}:{src['source_id']}",
-                          "title": f"{src['name']}：本日无新增",
-                          "body": "该源今日没有新内容（0 条，或窗口内均已推送）。",
+                          "title": f"{src['name']}：本日无新增" if not err else f"{src['name']}：本轮抓取失败",
+                          "body": body,
                           "placeholder": True})
 
     # 3. 装配：板块归属来自 profile 的 group，父子用 "/" 分层
@@ -262,10 +277,10 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
             "files": _files_field(sent)},   # JSON 数组：下一轮复用要能直接打开
            {"op": "log_run", "run_id": rid, "started": started,
              "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-             "stage": "deliver", "result": "success", "reason": redact(reason)}]
+             "stage": "deliver", "result": "success", "reason": redact(reason, keep=ids)}]
     try:
         state.apply(ops)
     except ContractError as e:
         return _fail("commit", str(e))
     _write_log(log_dir, rid, "deliver", "success", reason)
-    return RunResult(rid, "success", redact(reason), sent)
+    return RunResult(rid, "success", redact(reason, keep=ids), sent)
