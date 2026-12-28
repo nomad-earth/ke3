@@ -1,4 +1,4 @@
-"""封面：每册一张图，图里只有刊名、期号、卷次、条数与板块数。
+"""封面：每册一张图，图里只有刊名、期号、卷次、条数与来源数。
 
 内核不认识源名，封面自然也不许出现源名——它只画"这一册是什么"。
 没有可用字体或没有 Pillow 时，静默跳过封面（打印一行提示），绝不因为封面把整期搞挂。
@@ -185,7 +185,7 @@ def render_photo(files: list[Path], title: str, issue: str, vol_no: int = 1,
     head = issue if vol_total <= 1 else f"{issue} · 第 {vol_no}/{vol_total} 册"
     _center_spaced(draw, int(H * 0.712), head, f_meta, (235, 235, 235, 235), gap=1)
     # 标题下方一行：条数
-    _center_spaced(draw, int(H * 0.935), f"{items} 条 · {sections} 个板块", f_meta,
+    _center_spaced(draw, int(H * 0.935), f"{items} 条 · {sections} 个来源", f_meta,
                    (255, 255, 255, 185), gap=1)
 
     buf = io.BytesIO()
@@ -267,8 +267,8 @@ def render(title: str, issue: str, vol_no: int = 1, vol_total: int = 1,
         y_line = 1452
     draw.line([(W / 2 - 60, y_line), (W / 2 + 60, y_line)], fill=GOLD + (150,), width=2)
 
-    # 这一册有多少条、多少个板块
-    _center_spaced(draw, y_line + 34, f"{items} 条 · {sections} 个板块", f_meta, PAPER + (210,), gap=2)
+    # 这一册有多少条、多少个来源
+    _center_spaced(draw, y_line + 34, f"{items} 条 · {sections} 个来源", f_meta, PAPER + (210,), gap=2)
 
     # 底部一行极小字：标来源系统，不抢标题
     _center_spaced(draw, H - 104, footer.upper(), f_small, GOLD + (110,), gap=6)

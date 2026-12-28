@@ -57,8 +57,9 @@ def _title(item_title: str, name: str, name_en: str) -> str:
 
 def _chapter(section: dict, sec_id: str) -> str:
     rows = []
-    for it in section["items"]:
-        rows.append(f'<h3>{_title(it["title"], section["name"], section.get("name_en", ""))}</h3>'
+    for i, it in enumerate(section["items"], 1):
+        # 每条给一个锚点：目录要能直接跳到第 37 条，不能只跳到板块开头
+        rows.append(f'<h3 id="a{i}">{_title(it["title"], section["name"], section.get("name_en", ""))}</h3>'
                     f'<p>{_clean_body(it["body"] or "")}</p>'
                     f'<p class="src">来源：{html.escape(section["name"])}</p>')
     head = f'<p class="back"><a href="toc.xhtml#{sec_id}">返回目录</a></p>'
@@ -182,7 +183,17 @@ def _write_volume(issue_id: str, book_name: str, sections: list[dict],
         if parent not in rows:
             rows[parent] = []
             order.append(parent)
-        rows[parent].append(f'<li id="{sec_id}"><a href="{sec_id}.xhtml">{label}</a></li>')
+        # 板块下面挂它自己的每一条：只列板块名的话，一本 900 条的书目录只有 80 行，
+        # 想找某篇只能一页页翻。
+        arts = []
+        for i, it in enumerate(sec["items"], 1):
+            t = _title(it["title"], sec["name"], sec.get("name_en", ""))
+            t = t if len(t) <= 60 else t[:60] + "…"
+            arts.append(f'<li><a href="{sec_id}.xhtml#a{i}">{html.escape(t)}</a></li>')
+        rows[parent].append(
+            f'<li id="{sec_id}"><a href="{sec_id}.xhtml">{label}</a>'
+            + (f'<ol>{"".join(arts)}</ol>' if arts else "")
+            + "</li>")
         spine.append(sec_id)
 
     nav_rows = []
@@ -200,10 +211,23 @@ def _write_volume(issue_id: str, book_name: str, sections: list[dict],
            'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head><body>'
            '<nav epub:type="toc"><h1>目录</h1><ol>' + "".join(nav_rows) + "</ol></nav></body></html>")
 
-    ncx_nav = "".join(
-        f'<navPoint id="np{idx}" playOrder="{idx}"><navLabel><text>{html.escape(s["name"])}</text>'
-        f'</navLabel><content src="sec-{idx}.xhtml"/></navPoint>'
-        for idx, s in enumerate(sections, 1))
+    # NCX 也要带条目层级：Kindle 的「前往 > 目录」读的是它，只写板块的话
+    # 设备上依然只能看到 80 个位置。
+    ncx_parts, po = [], 0
+    for idx, sec in enumerate(sections, 1):
+        po += 1
+        kids = []
+        for i, it in enumerate(sec["items"], 1):
+            po += 1
+            t = _title(it["title"], sec["name"], sec.get("name_en", ""))
+            t = t if len(t) <= 60 else t[:60] + "…"
+            kids.append(
+                f'<navPoint id="np{idx}_{i}" playOrder="{po}"><navLabel><text>{html.escape(t)}</text>'
+                f'</navLabel><content src="sec-{idx}.xhtml#a{i}"/></navPoint>')
+        ncx_parts.append(
+            f'<navPoint id="np{idx}" playOrder="{idx}"><navLabel><text>{html.escape(sec["name"])}</text>'
+            f'</navLabel><content src="sec-{idx}.xhtml"/>' + "".join(kids) + "</navPoint>")
+    ncx_nav = "".join(ncx_parts)
 
     manifest = "".join(f'<item id="{sid}" href="{sid}.xhtml" media-type="application/xhtml+xml"/>'
                        for sid in spine)

@@ -47,9 +47,13 @@ def setup(sources):
     return prof, st, LocalOutbox(os.path.join(tmp, "outbox")), os.path.join(tmp, "b"), tmp
 
 
-def text(path):
+def text(path, with_toc=True):
+    """正文文本。with_toc=False 时只取章节页：目录现在也列条目名，
+    数「这篇文章出现了几次」必须把目录排除，否则每条都会被数成两次。"""
     with zipfile.ZipFile(path) as z:
-        return "".join(z.read(n).decode("utf-8", "replace") for n in z.namelist() if n.endswith(".xhtml"))
+        return "".join(z.read(n).decode("utf-8", "replace") for n in z.namelist()
+                       if n.endswith(".xhtml")
+                       and (with_toc or ("toc" not in n and "cover" not in n)))
 
 
 def src(sid, name, feed, vol=None):
@@ -73,7 +77,7 @@ def sources_in_different_volumes_become_different_books():
     names = sorted(os.path.basename(p) for p in r.files)
     assert len(names) == 2, names
     assert any("卷1" in n for n in names) and any("卷2" in n for n in names), names
-    got = "".join(text(p) for p in r.files)
+    got = "".join(text(p, with_toc=False) for p in r.files)
     a = [n for n in names if "卷1" in n][0]
     b = [n for n in names if "卷2" in n][0]
     ta = text([p for p in r.files if os.path.basename(p) == a][0])
