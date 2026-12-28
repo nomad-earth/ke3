@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import io
+import os
+from datetime import date
 from pathlib import Path
 
 W, H = 1200, 1800
@@ -19,6 +21,14 @@ SERIF_LIGHT = [
     "/usr/share/fonts/opentype/noto/NotoSerifCJK-Light.ttc",
     "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
     "/System/Library/Fonts/Supplemental/Songti.ttc",
+]
+# 旧项目（KindleEar + WhereMyLife 封面池）的封面是「真实照片 + 底部粗白字」那种。
+# 用户明确要这个路子：一台旧 Mac 上那 21 张照片按天轮换，字压在照片下沿。
+PHOTO = [".jpg", ".jpeg", ".png"]
+SANS_BLACK = [
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Black.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/System/Library/Fonts/Supplemental/Arial Black.ttf",
 ]
 SANS = [
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Light.ttc",
@@ -74,9 +84,128 @@ def _center_spaced(draw, y, text: str, font, fill, gap: int = 6):
     _spaced(draw, ((W - total) / 2, y), text, font, fill, gap)
 
 
+def photo_pool() -> list[Path]:
+    """照片池目录：KE3_COVERS_DIR，其次当前目录下的 covers/。没有就返回空。"""
+    cands = [os.environ.get("KE3_COVERS_DIR") or "", "covers"]
+    for c in cands:
+        if not c:
+            continue
+        d = Path(c)
+        if d.is_dir():
+            files = sorted(f for f in d.iterdir() if f.suffix.lower() in PHOTO)
+            if files:
+                return files
+    return []
+
+
+def _issue_ordinal(issue: str) -> int:
+    try:
+        y, m, d = (int(x) for x in str(issue)[:10].split("-"))
+        return date(y, m, d).toordinal()
+    except Exception:
+        return date(2026, 1, 1).toordinal()
+
+
+def render_photo(files: list[Path], title: str, issue: str, vol_no: int = 1,
+                 vol_total: int = 1, items: int = 0, sections: int = 0,
+                 part: int = 1, parts: int = 1) -> bytes | None:
+    """照片封面：黑白照片铺满，下沿压一层暗渐变，粗白字刊名带黑投影。
+
+    图里只用照片本身，不画任何源名；卷次/条数用最小字号压在下面一行。
+    照片按「日期序数 + 册序」取模，同一天各册不同图、不同天不同图。
+    """
+    try:
+        from PIL import Image, ImageDraw, ImageFilter, ImageOps
+    except Exception:
+        return None
+    f_title = _font(SANS_BLACK, 150)
+    f_meta = _font(SANS, 36)
+    if not (f_title and f_meta):
+        return None
+
+    # 同一卷被切成几本时，续册必须换一张，不然书架上两本一模一样
+    offset = (vol_no - 1) * max(parts, 1) + (part - 1)
+    src = files[(_issue_ordinal(issue) + offset) % len(files)]
+    try:
+        im = Image.open(src).convert("L")
+    except Exception:
+        return None
+    # 铺满 1200×1800（源图多为 592×800，放大后加一点锐化，电纸屏看不出来）
+    scale = max(W / im.width, H / im.height)
+    im = im.resize((max(W, int(im.width * scale + 0.5)), max(H, int(im.height * scale + 0.5))),
+                   Image.LANCZOS)
+    left = (im.width - W) // 2
+    top = (im.height - H) // 2
+    im = im.crop((left, top, left + W, top + H))
+    im = ImageOps.autocontrast(im, cutoff=1)
+    im = im.filter(ImageFilter.UnsharpMask(radius=2, percent=110, threshold=3))
+    img = im.convert("RGB")
+
+    # 下沿：先渐隐再压成一块实底黑。
+    # 必须压到不透明——旧照片池每张下沿都烧着 "WhereMyLife" 白字，半透明盖不住，
+    # 会和新书名叠成一团。
+    shade = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shade)
+    y_soft = int(H * 0.545)
+    y_solid = int(H * 0.655)
+    for y in range(y_soft, H):
+        if y < y_solid:
+            t = (y - y_soft) / max(1, y_solid - y_soft)
+            a = int(255 * (t ** 1.5))
+        else:
+            a = 255
+        sd.line([(0, y), (W, y)], fill=(6, 6, 6, a))
+    img = Image.alpha_composite(img.convert("RGBA"), shade)
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    # 标题：逐字加距、限制宽度；先画投影再画白字
+    t = title
+    while draw.textlength(t, font=f_title) > W - 140 and f_title.size > 70:
+        f_title = _font(SANS_BLACK, f_title.size - 6) or f_title
+    gap = 4
+    total = sum(draw.textlength(c, font=f_title) for c in t) + gap * (len(t) - 1)
+    x0 = (W - total) / 2
+    ty = int(H * 0.775)
+    shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    shd = ImageDraw.Draw(shadow)
+    x = x0
+    for ch in t:
+        shd.text((x, ty + 7), ch, font=f_title, fill=(0, 0, 0, 190))
+        x += draw.textlength(ch, font=f_title) + gap
+    img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(7)))
+    draw = ImageDraw.Draw(img, "RGBA")
+    x = x0
+    for ch in t:
+        # 描边让字在亮照片上也不糊
+        draw.text((x, ty), ch, font=f_title, fill=(255, 255, 255, 255),
+                  stroke_width=2, stroke_fill=(0, 0, 0, 120))
+        x += draw.textlength(ch, font=f_title) + gap
+
+    # 标题上方一行：期号 + 卷次
+    head = issue if vol_total <= 1 else f"{issue} · 第 {vol_no}/{vol_total} 册"
+    _center_spaced(draw, int(H * 0.712), head, f_meta, (235, 235, 235, 235), gap=1)
+    # 标题下方一行：条数
+    _center_spaced(draw, int(H * 0.935), f"{items} 条 · {sections} 个板块", f_meta,
+                   (255, 255, 255, 185), gap=1)
+
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
 def render(title: str, issue: str, vol_no: int = 1, vol_total: int = 1,
-           items: int = 0, sections: int = 0, footer: str = "kindleair") -> bytes | None:
-    """画一张 1200×1800 的 PNG 封面；画不出来返回 None。"""
+           items: int = 0, sections: int = 0, footer: str = "kindleair",
+           part: int = 1, parts: int = 1) -> bytes | None:
+    """画一张 1200×1800 的 PNG 封面；画不出来返回 None。
+
+    有照片池就用照片封面（用户要的旧项目那种）；没有就退回深墨金字那套。
+    """
+    pool = photo_pool()
+    if pool:
+        data = render_photo(pool, title, issue, vol_no, vol_total, items, sections,
+                            part=part, parts=parts)
+        if data:
+            return data
     try:
         from PIL import Image, ImageDraw, ImageFilter
     except Exception:

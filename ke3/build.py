@@ -139,22 +139,31 @@ def build_books(issue_id: str, book_name: str, sections: list[dict], out_dir: st
                 break
             seq += 1
         _write_volume(issue_id, book_name, secs, path,
-                      volume_no or vi, volume_total or len(vols))
+                      volume_no or vi, volume_total or len(vols), vi, len(vols))
         paths.append(path)
         seq += 1
     return paths
 
 
 def _write_volume(issue_id: str, book_name: str, sections: list[dict],
-                  path: Path, vol_no: int, vol_total: int) -> None:
-    """写单册。"""
+                  path: Path, vol_no: int, vol_total: int,
+                  part: int = 1, parts: int = 1) -> None:
+    """写单册。
+
+    part/parts：一卷自身超容量被判成几本（一个板块过千条时会发生）。
+    这种情况下书名要能分开——否则书架上两本同名同封面，根本认不出哪本是续。
+    """
     lang = detect_language(*[i["title"] + i["body"] for s in sections for i in s["items"]])
-    title = f"{book_name} {issue_id}" + (f"（第 {vol_no}/{vol_total} 册）" if vol_total > 1 else "")
+    title = f"{book_name} {issue_id}"
+    if vol_total > 1:
+        title += f"（第 {vol_no}/{vol_total} 册"
+        title += f"·续 {part}）" if parts > 1 else "）"
 
     # 封面：图里只有刊名/期号/卷次/条数，不放任何源名（内核本来也不认识源）
     cover_png = None
     if os.environ.get("KE3_COVER", "1") != "0":
         cover_png = cover_mod.render(book_name, issue_id, vol_no, vol_total,
+                                     part=part, parts=parts,
                                      items=sum(len(sec["items"]) for sec in sections),
                                      sections=len(sections), footer=book_name)
 

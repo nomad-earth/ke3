@@ -139,6 +139,107 @@ def volume_number_survives_one_call_per_volume():
     assert "第 2/5 册" in opf, opf[:400]
 
 
+def _fake_pool(n=3):
+    """造一小池黑白照片，下沿故意烧一行白字，模拟旧项目那 21 张 WhereMyLife 封面。"""
+    from PIL import Image, ImageDraw
+    tmp = tempfile.mkdtemp()
+    for i in range(n):
+        im = Image.new("L", (592, 800), 200 - i * 60)
+        d = ImageDraw.Draw(im)
+        for y in range(0, 800, 40):
+            d.line([(0, y), (592, y)], fill=150 - i * 40)
+        d.text((40, 560), "WhereMyLife", fill=255)
+        im.save(os.path.join(tmp, f"c{i}.jpg"), quality=88)
+    return tmp
+
+
+@case
+def photo_pool_wins_and_hides_the_burned_text():
+    """有照片池就走照片封面：下沿必须是压死的黑，旧照片上的白字不能透出来。"""
+    if not renderer_ok():
+        print("   （本机无 Pillow/字体，跳过照片封面断言）")
+        return
+    from PIL import Image
+    import io
+    pool = _fake_pool()
+    old = os.environ.get("KE3_COVERS_DIR")
+    os.environ["KE3_COVERS_DIR"] = pool
+    try:
+        tmp = tempfile.mkdtemp()
+        p = build_books("2026-05-05", "试刊", sections(), tmp, 60)[0]
+        with zipfile.ZipFile(p) as z:
+            png = z.read("OEBPS/cover.png")
+        im = Image.open(io.BytesIO(png)).convert("L")
+        assert im.size == (1200, 1800)
+        # 只看左右两侧（中间要写条数白字，本来就亮）
+        edge = im.crop((0, 1300, 120, 1800)).getdata()
+        edge2 = im.crop((1080, 1300, 1200, 1800)).getdata()
+        top = max(list(edge) + list(edge2))
+        assert top < 60, f"下沿没有压黑，旧白字会透出来：最亮 {top}"
+        # 照片区必须真的有图（不是整张纯黑）
+        assert max(im.crop((0, 0, 1200, 600)).getdata()) > 120
+    finally:
+        if old is None:
+            os.environ.pop("KE3_COVERS_DIR", None)
+        else:
+            os.environ["KE3_COVERS_DIR"] = old
+
+
+@case
+def photo_cover_differs_per_volume():
+    """同一天五册不能五张同一幅照片。"""
+    if not renderer_ok():
+        print("   （本机无 Pillow/字体，跳过）")
+        return
+    pool = _fake_pool()
+    old = os.environ.get("KE3_COVERS_DIR")
+    os.environ["KE3_COVERS_DIR"] = pool
+    try:
+        a = cover_mod.render("试刊", "2026-05-05", 1, 5, 1, 1)
+        b = cover_mod.render("试刊", "2026-05-05", 2, 5, 1, 1)
+        assert a and b and a != b, "两册封面一样，没按卷轮换"
+        c = cover_mod.render("试刊", "2026-05-06", 1, 5, 1, 1)
+        assert c != a, "换一天还是同一张，没按天轮换"
+    finally:
+        if old is None:
+            os.environ.pop("KE3_COVERS_DIR", None)
+        else:
+            os.environ["KE3_COVERS_DIR"] = old
+
+
+@case
+def split_volume_gets_its_own_title_and_photo():
+    """一卷超容量被切成两本时：书名要标「续 n」，封面也要换一张。
+    真事故：卷3 被切成 983 条 + 21 条两本，同名同封面，书架上分不出谁是谁。"""
+    if not renderer_ok():
+        print("   （本机无 Pillow/字体，跳过）")
+        return
+    pool = _fake_pool()
+    old = os.environ.get("KE3_COVERS_DIR")
+    os.environ["KE3_COVERS_DIR"] = pool
+    try:
+        tmp = tempfile.mkdtemp()
+        big = sections(40)
+        big[0]["volume"] = "3"
+        ps = build_books("2026-05-05", "试刊-卷3", big, tmp, 20,
+                         volume_no=3, volume_total=5)
+        assert len(ps) >= 2, ps
+        titles, covers = [], []
+        for p in ps:
+            with zipfile.ZipFile(p) as z:
+                opf = z.read("OEBPS/content.opf").decode()
+                import re as _re
+                titles.append(_re.search(r"<dc:title>(.*?)</dc:title>", opf).group(1))
+                covers.append(z.read("OEBPS/cover.png"))
+        assert "续 1" in titles[0] and "续 2" in titles[1], titles
+        assert covers[0] != covers[1], "续册封面和正册一样"
+    finally:
+        if old is None:
+            os.environ.pop("KE3_COVERS_DIR", None)
+        else:
+            os.environ["KE3_COVERS_DIR"] = old
+
+
 @case
 def runner_output_has_a_cover():
     """整链跑一遍：真跑出来的那本书要有封面，不许只在 build 单测里成立。"""
