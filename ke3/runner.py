@@ -273,10 +273,14 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
         try:
             if vols:
                 epubs = []
-                for v in vols:
+                # 每卷各调一次 build_books，必须把「在整期里第几册、共几册」传进去，
+                # 否则装配层每次只看到一册，封面/书名里的卷号全是 1/1。
+                order = sorted(vols, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
+                for i, v in enumerate(order, 1):
                     secs = [b for b in sections if str(b.get("volume") or "") == v]
                     epubs += build_books(issue_id, f"{book_name}-卷{v}", secs,
-                                         build_dir, items_per_volume)
+                                         build_dir, items_per_volume,
+                                         volume_no=i, volume_total=len(order))
             else:
                 epubs = build_epub(issue_id, book_name, sections, build_dir, items_per_volume)
         except Exception as e:

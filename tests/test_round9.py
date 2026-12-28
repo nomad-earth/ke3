@@ -32,7 +32,7 @@ T0 = datetime(2026, 5, 5, 6, 0, tzinfo=timezone.utc)
 
 
 def renderer_ok() -> bool:
-    """本机请得动画笔没有：有 Pillow、有中文字体。云端有，这台 mac 开发机没有。
+    """本机请得动画笔没有：有 Pillow、有中文字体。云端有，mac 开发机没有。
     没画笔不算缺陷——内核本来就要求画不出来也要照常出书，但断言要按本机能力写，
     不许假装封面存在。"""
     return cover_mod.render("x", "2026-05-05", 1, 1, 1, 1) is not None
@@ -54,7 +54,7 @@ def cover_is_inside_the_epub_and_declared():
         with zipfile.ZipFile(p) as z:
             assert "OEBPS/cover.png" not in z.namelist()
             assert "OEBPS/sec-1.xhtml" in z.namelist(), "没画笔时正文也不许丢"
-        print("   （本机无 Pillow/字体：只验了画不出来也照常出书，封面结构断言在云端跑）")
+        print("   （本机无 Pillow/字体：只验画不出来也照常出书）")
         return
     with zipfile.ZipFile(p) as z:
         names = z.namelist()
@@ -125,6 +125,18 @@ def every_volume_gets_its_own_cover_number():
         a = z1.read("OEBPS/cover.png")
         b = z2.read("OEBPS/cover.png")
     assert a != b, "两卷封面一模一样，卷号没画进去"
+
+
+@case
+def volume_number_survives_one_call_per_volume():
+    """上层按卷各调一次时，卷号必须由调用方传进来。
+    真事故：五本封面的巨大数字全写 01，因为每次装配只看得到自己那一册。"""
+    tmp = tempfile.mkdtemp()
+    p = build_books("2026-05-05", "试刊-卷2", sections(), tmp, 60,
+                    volume_no=2, volume_total=5)[0]
+    with zipfile.ZipFile(p) as z:
+        opf = z.read("OEBPS/content.opf").decode()
+    assert "第 2/5 册" in opf, opf[:400]
 
 
 @case

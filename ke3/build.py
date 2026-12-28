@@ -114,9 +114,14 @@ def pack_volumes(sections: list[dict], cap: int | None) -> list[list[dict]]:
 
 
 def build_books(issue_id: str, book_name: str, sections: list[dict], out_dir: str | Path,
-                items_per_volume: int | None = None) -> list[Path]:
+                items_per_volume: int | None = None,
+                volume_no: int | None = None, volume_total: int | None = None) -> list[Path]:
     """一期 = 一册或多册。sections 里的 name 来自 profile，core 不预置任何名字。
-    每册独立：独立 language（按本册正文判）、独立书号、独立完整目录。"""
+    每册独立：独立 language（按本册正文判）、独立书号、独立完整目录。
+
+    volume_no/volume_total 只在「上层已经按卷把源切好、每卷各调一次」时需要：
+    这种调法下本函数每次只看到一册，算不出自己在整期里是第几册，封面就会五本全写 01。
+    """
     if not sections:
         raise BuildError("没有任何板块可装，拒绝出一本空书")
     _dedupe_names(sections)
@@ -133,7 +138,8 @@ def build_books(issue_id: str, book_name: str, sections: list[dict], out_dir: st
             if not path.exists():
                 break
             seq += 1
-        _write_volume(issue_id, book_name, secs, path, vi, len(vols))
+        _write_volume(issue_id, book_name, secs, path,
+                      volume_no or vi, volume_total or len(vols))
         paths.append(path)
         seq += 1
     return paths
