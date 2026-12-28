@@ -99,6 +99,17 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
 
     # 0.5 同一期只许有一本书：已发完就复用，半途就复用半成品，绝不重开一本新的
     prev = state.issue_state(issue_id)
+    # 复用前必须确认成品还在：账上写着「已发」，但 build 目录被清过（换封面、重装、
+    # 手工归档都会发生），此时直接复用等于本轮悄悄不投递却报 success。
+    _prev_files = _files_from(prev["files"]) if prev and prev["files"] else []
+    if prev and prev["status"] in ("delivered", "partial") and _prev_files \
+            and not all(Path(f).exists() for f in _prev_files):
+        state.apply([{"op": "release_issue", "issue_id": issue_id},
+                     {"op": "log_run", "run_id": rid, "started": started,
+                      "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                      "stage": "reuse", "result": "success",
+                      "reason": "成品文件已不在，本期记账退回并重新生成"}])
+        prev = None
     if prev and prev["status"] in ("delivered", "partial") and prev["files"]:
         reason = f"复用成品：{issue_id} 已于此前完成（{prev['status']}），本轮不重抓、不重生成"
         state.apply([{"op": "log_run", "run_id": rid, "started": started,

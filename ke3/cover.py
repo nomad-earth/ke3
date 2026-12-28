@@ -183,6 +183,8 @@ def render_photo(files: list[Path], title: str, issue: str, vol_no: int = 1,
 
     # 标题上方一行：期号 + 卷次
     head = issue if vol_total <= 1 else f"{issue} · 第 {vol_no}/{vol_total} 册"
+    if vol_total > 1 and parts > 1:
+        head += f" · 续 {part}"          # 卷内续册：不标的话设备上会有两个「卷3」
     _center_spaced(draw, int(H * 0.712), head, f_meta, (235, 235, 235, 235), gap=1)
     # 标题下方一行：条数
     _center_spaced(draw, int(H * 0.935), f"{items} 条 · {sections} 个来源", f_meta,
@@ -259,9 +261,12 @@ def render(title: str, issue: str, vol_no: int = 1, vol_total: int = 1,
         img = Image.alpha_composite(img, layer)
         draw = ImageDraw.Draw(img, "RGBA")
 
-    # 中段：第 n/N 册（小字，居中线之上）
+    # 中段：第 n/N 册（小字，居中线之上）；卷内被切成多册时再标「续 k」
     if vol_total > 1:
-        _center_spaced(draw, 1390, f"第 {vol_no} / {vol_total} 册", f_meta, DIM + (255,), gap=2)
+        tag = f"第 {vol_no} / {vol_total} 册"
+        if parts > 1:
+            tag += f" · 续 {part}"
+        _center_spaced(draw, 1390, tag, f_meta, DIM + (255,), gap=2)
         y_line = 1452
     else:
         y_line = 1452

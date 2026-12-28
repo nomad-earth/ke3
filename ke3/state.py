@@ -194,6 +194,13 @@ class State:
                             "INSERT OR IGNORE INTO delivered(source_id, item_key, delivered_at, issue_id)"
                             " VALUES(?,?,?,?)", (r["source_id"], r["item_key"], at, iid))
                     self.conn.execute("DELETE FROM pending WHERE issue_id=?", (iid,))
+                elif kind == "release_issue":
+                    # 成品没了而账上说已发：把这一期的记账整体退回，允许重抓重发。
+                    # 只退这一期，别的期不受影响。
+                    iid = op["issue_id"]
+                    self.conn.execute("DELETE FROM delivered WHERE issue_id=?", (iid,))
+                    self.conn.execute("DELETE FROM pending WHERE issue_id=?", (iid,))
+                    self.conn.execute("DELETE FROM issues WHERE issue_id=?", (iid,))
                 elif kind == "update_issue":
                     self.conn.execute(
                         "INSERT INTO issues(issue_id, built_at, files, status) VALUES(?,?,?,?)"

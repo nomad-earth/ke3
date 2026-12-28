@@ -82,6 +82,50 @@ def toc_does_not_get_swamped_by_placeholders():
     assert nav.count("<li") == 5, nav.count("<li")
 
 
+@case
+def missing_artifacts_are_rebuilt_not_reported_success():
+    """账上写着已发，成品文件被删掉（换封面、归档、重装都会发生）→ 必须重做。
+
+    原实现在这条路径上直接 return success 并且一本书都不出：用户以为发了，
+    设备上什么也没有。今天归档旧成品后就踩到了。
+    """
+    import json
+    from datetime import datetime, timedelta, timezone
+    from ke3 import profile as P
+    from ke3.capture import Fetcher
+    from ke3.deliver import LocalOutbox
+    from ke3.runner import run
+    from ke3.state import State
+
+    T0 = datetime(2026, 4, 5, 6, 0, tzinfo=timezone.utc)
+    def rss(rows):
+        items = "".join(
+            f"<item><guid>{g}</guid><title>{t}</title><description>正文{g}</description>"
+            f"<pubDate>{(T0 - timedelta(hours=h)).strftime('%a, %d %b %Y %H:%M:%S +0000')}</pubDate></item>"
+            for g, t, h in rows)
+        return f'<?xml version="1.0"?><rss version="2.0"><channel>{items}</channel></rss>'
+
+    tmp = tempfile.mkdtemp()
+    json.dump({"version": 1, "sources": [{"source_id": "s-a", "name": "甲源",
+               "feed": "https://ex.invalid/a.xml", "window_hours": 24, "content_age_hours": 200}]},
+              open(os.path.join(tmp, "profile.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    prof = P.load(os.path.join(tmp, "profile.json"))
+    st = State(os.path.join(tmp, "state.db"))
+    prof.sync(st)
+    bdir = os.path.join(tmp, "b")
+    dl = LocalOutbox(os.path.join(tmp, "outbox"))
+    fetcher = Fetcher({"https://ex.invalid/a.xml": rss([("a1", "甲的新闻", 1)])})
+
+    r1 = run(prof, st, "2026-04-05", fetcher, dl, bdir, "试刊", now=T0)
+    assert r1.result == "success" and r1.files, r1
+    for f in r1.files:
+        os.remove(f)                      # 成品被清掉，账本还在
+    r2 = run(prof, st, "2026-04-05", fetcher, dl, bdir, "试刊", now=T0)
+    assert r2.result == "success", r2
+    assert r2.files and all(os.path.exists(f) for f in r2.files), "账上说发了，却一本书都没出"
+    st.close()
+
+
 if __name__ == "__main__":
     failed = 0
     for fn in CASES:
