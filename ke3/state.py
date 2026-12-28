@@ -103,11 +103,16 @@ class State:
             out.setdefault(norm_feed(r["feed"]), []).append(r["source_id"])
         return out
 
-    def delivered_keys(self, source_id: str, since: str) -> set[str]:
-        """窗口内已推条目。只读，供去重用（B4）。"""
+    def delivered_keys(self, source_id: str, since: str | None = None) -> set[str]:
+        """已推条目。只读，供去重用（B4）。
+
+        账是永久的，不按时间切：一条发出去过就永远不再发。
+        曾经按 `delivered_at>=since` 过滤，而 since 取的是「上一轮跑完的时间」，
+        必然晚于本轮记账时间，正好把刚发出去的条目切在窗外 → 第二天整批重发。
+        since 参数保留只为兼容旧调用，传了也不参与筛选。
+        """
         rows = self.conn.execute(
-            "SELECT item_key FROM delivered WHERE source_id=? AND delivered_at>=?",
-            (source_id, since),
+            "SELECT item_key FROM delivered WHERE source_id=?", (source_id,)
         )
         return {r["item_key"] for r in rows}
 

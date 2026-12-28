@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import html
+import os
 import re
 import zipfile
 from pathlib import Path
+
+from . import cover as cover_mod
 
 CJK = re.compile(r"[\u4e00-\u9fff]")
 
@@ -142,6 +145,13 @@ def _write_volume(issue_id: str, book_name: str, sections: list[dict],
     lang = detect_language(*[i["title"] + i["body"] for s in sections for i in s["items"]])
     title = f"{book_name} {issue_id}" + (f"（第 {vol_no}/{vol_total} 册）" if vol_total > 1 else "")
 
+    # 封面：图里只有刊名/期号/卷次/条数，不放任何源名（内核本来也不认识源）
+    cover_png = None
+    if os.environ.get("KE3_COVER", "1") != "0":
+        cover_png = cover_mod.render(book_name, issue_id, vol_no, vol_total,
+                                     items=sum(len(sec["items"]) for sec in sections),
+                                     sections=len(sections), footer=book_name)
+
     files: list[tuple[str, str]] = []
     rows: dict[str, list[str]] = {}          # C3 父子层级：父板块一条，子板块嵌在它下面
     order: list[str] = []
@@ -182,18 +192,34 @@ def _write_volume(issue_id: str, book_name: str, sections: list[dict],
 
     manifest = "".join(f'<item id="{sid}" href="{sid}.xhtml" media-type="application/xhtml+xml"/>'
                        for sid in spine)
+    cover_manifest, cover_meta, cover_spine, guide = "", "", "", ""
+    if cover_png:
+        cover_manifest = ('<item id="cover-img" href="cover.png" media-type="image/png" '
+                          'properties="cover-image"/>'
+                          '<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>')
+        cover_meta = '<meta name="cover" content="cover-img"/>'
+        cover_spine = '<itemref idref="cover"/>'
+        guide = '<guide><reference type="cover" title="Cover" href="cover.xhtml"/></guide>'
+
     opf = ('<?xml version="1.0" encoding="utf-8"?>\n'
            '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="bookid">'
            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
            f'<dc:title>{html.escape(title)}</dc:title>'
            f'<dc:language>{lang}</dc:language>'
            f'<dc:identifier id="bookid">ke3-{html.escape(issue_id)}-{html.escape(book_name)}-v{vol_no}</dc:identifier>'
-           '<dc:creator>ke3</dc:creator></metadata>'
+           '<dc:creator>ke3</dc:creator>' + cover_meta + '</metadata>'
            '<manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
            '<item id="toc" href="toc.xhtml" media-type="application/xhtml+xml"/>'
-           + manifest +
-           f'</manifest><spine toc="ncx"><itemref idref="toc"/>'
-           + "".join(f'<itemref idref="{s}"/>' for s in spine) + "</spine></package>")
+           + cover_manifest + manifest +
+           f'</manifest><spine toc="ncx">' + cover_spine + '<itemref idref="toc"/>'
+           + "".join(f'<itemref idref="{s}"/>' for s in spine) + "</spine>" + guide + "</package>")
+    if cover_png:
+        files.insert(0, ("OEBPS/cover.xhtml",
+                         '<?xml version="1.0" encoding="utf-8"?>\n'
+                         '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>封面</title>'
+                         '<style>html,body{margin:0;padding:0;height:100%}'
+                         'img{width:100%;height:100%;object-fit:contain}</style></head>'
+                         '<body><img src="cover.png" alt="封面"/></body></html>'))
 
     ncx = ('<?xml version="1.0" encoding="utf-8"?>\n'
            '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
@@ -212,6 +238,8 @@ def _write_volume(issue_id: str, book_name: str, sections: list[dict],
         z.writestr("OEBPS/content.opf", opf)
         z.writestr("OEBPS/toc.ncx", ncx)
         z.writestr("OEBPS/toc.xhtml", nav)
+        if cover_png:
+            z.writestr("OEBPS/cover.png", cover_png)
         for name, content in files:
             z.writestr(name, content)
 

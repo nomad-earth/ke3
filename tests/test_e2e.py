@@ -139,7 +139,10 @@ def pit4_images_stripped():
     prof, st, fetcher, delivery, tmp = env()
     r = run(prof, st, "2026-01-01", fetcher, delivery, os.path.join(tmp, "build"), "测试刊")
     names, mime, data = epub_files(r.files[0])
-    text = "".join(v for k, v in data.items() if k.endswith(".xhtml"))
+    # 封面是唯一的例外：它必须有图（kindle 靠封面认书）。
+    # 这里查的是正文——源里的图一律换占位，正文 xhtml 里不许出现 <img>。
+    text = "".join(v for k, v in data.items()
+                   if k.endswith(".xhtml") and not k.endswith("cover.xhtml"))
     assert len(re.findall(r"<img\b", text)) == 0, "书里还有 <img>"
     assert text.count("［图］") == 3, text.count("［图］")  # 1 + 2 张
     st.close()

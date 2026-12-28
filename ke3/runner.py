@@ -115,6 +115,15 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
     # 只有「全部源都失败」才算整轮失败——那种情况本身就说明网络或配置坏了。
     collected: list[dict] = []
     src_errors: dict[str, str] = {}
+    # 窗口起点：正常取「新近 N 小时」；上一轮失败积压时，起点回退到上次完整发送，
+    # 不许把故障期间到货的条目当成旧闻丢掉。只由成功发送推进，partial 不推进。
+    watermark = state.last_complete_send()
+    wm = None
+    if watermark:
+        try:
+            wm = datetime.fromisoformat(watermark)
+        except ValueError:
+            wm = None
     # 并发抓取：源上千个时串行跑不完一期（2353 个源串行 20s 超时就是十几个小时）。
     # 并发只影响"谁先抓到"，不影响结果集合：按 profile 原顺序回填。
     active = list(profile.active)
@@ -142,9 +151,12 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
         items = got["items"]
         # B5：只收窗口内的新内容，防止"带 30 天历史的源"首次整段重推
         keep, old = [], 0
+        cutoff = now - timedelta(hours=src["content_age_hours"])
+        if wm is not None and wm < cutoff:
+            cutoff = wm          # 故障积压：从上次成功那一刻起都算新
         for it in items:
             pub = _parse_pub(it.get("published", ""))
-            if pub is not None and pub < now - timedelta(hours=src["content_age_hours"]):
+            if pub is not None and pub < cutoff:
                 old += 1
                 continue
             keep.append(it)
@@ -165,12 +177,10 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
                      "；".join(f"{k}：{v}" for k, v in src_errors.items()))
 
     notes_skip: list[str] = []
-    # 2. 去重（窗口起点：上次完整发送；没有就退回窗口长度。不读任何临时文件）
-    watermark = state.last_complete_send()
+    # 2. 去重：账本永久，不看时间窗（看时间窗就会把刚发的当成没发，第二天重推一遍）
     fresh: list[dict] = []
     for src in profile.active:
-        since = watermark or (now - timedelta(hours=src["window_hours"])).isoformat(timespec="seconds")
-        seen = state.delivered_keys(src["source_id"], since) | state.pending_keys(src["source_id"])
+        seen = state.delivered_keys(src["source_id"]) | state.pending_keys(src["source_id"])
         covered_threads = state.thread_keys(src["source_id"])
         for it in collected:
             if it["source_id"] != src["source_id"]:
