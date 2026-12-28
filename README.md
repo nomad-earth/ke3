@@ -9,7 +9,7 @@
 1. **读源** —— 从 `profile.json` 读源清单，逐条抓 RSS/Atom
 2. **去旧** —— 只留上次「完整发送」之后的新条目，其余按账本剔除
 3. **装书** —— 按板块装成 EPUB；一天内容太多就按册切，每册独立语言/书号/目录
-4. **发书** —— 投递到本地投递箱（可接邮件发送器），逐册确认回执
+4. **发书** —— 发邮件到 Kindle（SMTP），或落本地发件箱；逐册确认回执
 5. **记账** —— 一次性写进 `state.db`：发了哪些条目、出了哪几册、这轮成功还是失败
 
 ## 设计上的硬边界
@@ -34,6 +34,16 @@ python3 -m ke3.cli \
 
 `--items-per-volume 60` 控制每册最多多少条（0 = 不分册）。
 
+`--deliver auto|outbox|smtp` 决定怎么发：`auto` 在设了 `KE3_SMTP_HOST` 时真发信，否则落本地 `outbox/` 目录。
+
+发信需要这些环境变量（绝不写进文件）：
+
+```
+KE3_SMTP_HOST  KE3_SMTP_PORT(默认465)  KE3_SMTP_USER  KE3_SMTP_PASS
+KE3_MAIL_FROM(默认同 USER)  KE3_KINDLE_TO(收件地址，可逗号分隔多个)
+KE3_MAIL_SUBJECT_PREFIX(默认 [KE3])
+```
+
 首次运行会做启动前对账：profile 与状态库不一致（有账外订阅、地址漂移）直接拒跑，不带病上线。
 
 ## 目录
@@ -47,7 +57,7 @@ ke3/
   deliver.py   投递：存在性/过小/体积上限/回执校验
   runner.py    编排：预对账 → 抓 → 去重 → 装配 → 逐册投 → 记账
   cli.py       命令行
-tests/         53 项夹具，python3 tests/test_*.py 直接跑
+tests/         57 项夹具，python3 tests/test_*.py 直接跑
 docs/          契约、不可谈判项、profile schema、验收清单、反向核验报告
 ```
 

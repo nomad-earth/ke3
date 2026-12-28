@@ -5,7 +5,9 @@ import argparse
 import sys
 
 from .capture import Fetcher
-from .deliver import LocalOutbox
+import os
+
+from .deliver import LocalOutbox, SmtpOutbox
 from .profile import load
 from .runner import run
 from .state import State
@@ -20,6 +22,8 @@ def main(argv=None) -> int:
     ap.add_argument("--outbox", default="outbox")
     ap.add_argument("--log-dir", default="logs")
     ap.add_argument("--book", default="KindleAir", help="刊名（也是 EPUB 文件名的一部分）")
+    ap.add_argument("--deliver", choices=("auto", "outbox", "smtp"), default="auto",
+                    help="auto：有 KE3_SMTP_HOST 就真发信，否则落本地发件箱")
     ap.add_argument("--items-per-volume", type=int, default=60,
                     help="每册最多多少条（超过就分册；0 = 不分册）")
     a = ap.parse_args(argv)
@@ -27,7 +31,12 @@ def main(argv=None) -> int:
     prof = load(a.profile)
     st = State(a.state)
     prof.sync(st)                       # 导源：profile → 状态层
-    r = run(prof, st, a.issue, Fetcher(), LocalOutbox(a.outbox), a.build_dir, a.book, a.log_dir,
+    mode = a.deliver
+    if mode == "auto":
+        mode = "smtp" if os.environ.get("KE3_SMTP_HOST", "").strip() else "outbox"
+    delivery = SmtpOutbox() if mode == "smtp" else LocalOutbox(a.outbox)
+    print(f"投递方式：{mode}")
+    r = run(prof, st, a.issue, Fetcher(), delivery, a.build_dir, a.book, a.log_dir,
             items_per_volume=a.items_per_volume or None)
     print(f"[{r.result}] {r.reason}")
     st.close()
