@@ -21,7 +21,7 @@ DEFAULT_AGE = 24       # 只收多新的内容：契约 B5 的 24 小时（与�
 
 ALLOWED = {
     "source_id", "name", "name_en", "feed", "variant",
-    "group", "status", "window_hours", "content_age_hours", "max_items", "note",
+    "group", "volume", "status", "window_hours", "content_age_hours", "max_items", "note",
 }
 REQUIRED = ("source_id", "name", "feed")
 
@@ -50,6 +50,9 @@ def _check_source(raw: dict, defaults: dict) -> dict:
     feed = raw["feed"].strip()
     if not feed.startswith(("http://", "https://")):
         raise ProfileError(f"feed 必须是 http(s) 地址：{sid} → {feed}")
+    vol = raw.get("volume")
+    if vol is not None and (not isinstance(vol, (int, str)) or str(vol).strip() == ""):
+        raise ProfileError(f"volume 必须是整数或短字符串：{sid} → {vol!r}")
     status = raw.get("status", "active")
     if status not in STATUSES:
         raise ProfileError(f"非法 status：{sid} → {status}")
@@ -69,6 +72,7 @@ def _check_source(raw: dict, defaults: dict) -> dict:
         "feed": feed,
         "variant": (raw.get("variant") or "").strip(),
         "grp": (raw.get("group") or "").strip(),
+        "volume": "" if vol is None else str(vol).strip(),
         "status": status,
         "window_hours": wh,
         "content_age_hours": age,

@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 from pathlib import Path
 
-from .build import build_epub
+from .build import build_books, build_epub
 from .capture import CaptureError, Fetcher, capture, redact
 from .state import ContractError, State
 
@@ -68,7 +69,8 @@ def _files_from(field: str) -> list[str]:
 
 def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
         build_dir: str | Path, book_name: str, log_dir: str | Path | None = None,
-        now: datetime | None = None, items_per_volume: int | None = 60) -> RunResult:
+        now: datetime | None = None, items_per_volume: int | None = 60,
+        workers: int | None = 6) -> RunResult:
     now = now or datetime.now(timezone.utc)
     rid = _run_id(now)
     base, n = rid, 2
@@ -113,11 +115,27 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
     # 只有「全部源都失败」才算整轮失败——那种情况本身就说明网络或配置坏了。
     collected: list[dict] = []
     src_errors: dict[str, str] = {}
-    for src in profile.active:
+    # 并发抓取：源上千个时串行跑不完一期（2353 个源串行 20s 超时就是十几个小时）。
+    # 并发只影响"谁先抓到"，不影响结果集合：按 profile 原顺序回填。
+    active = list(profile.active)
+
+    def _fetch_one(src):
         try:
-            got = capture(src, fetcher)
+            return src, capture(src, fetcher), None
         except (CaptureError, Exception) as e:  # noqa: B014  解析器的锅也要隔离
-            src_errors[src["source_id"]] = str(e)
+            return src, None, str(e)
+
+    workers = max(1, int(workers or 1))
+    results: list = [None] * len(active)
+    if workers == 1:
+        results = [_fetch_one(src) for src in active]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            for i, r in enumerate(ex.map(_fetch_one, active)):
+                results[i] = r
+    for src, got, err in results:
+        if err is not None:
+            src_errors[src["source_id"]] = err
             continue
         if got["blocked"]:
             notes.append(f"{src['source_id']} 拦下疑似注入 {len(got['blocked'])} 条")
@@ -210,9 +228,11 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
         if not src["grp"] and bare_names.count(src["name"]) > 1:
             key = f'{key}\x00{src["source_id"]}'
             path = path[:-1] + [src["name"]]
+        if src.get("volume"):
+            key = f'vol{src["volume"]}\x00{key}'      # 分卷：同一板块在不同卷里必须各自成块
         buckets.setdefault(key, {"name": path[-1], "parent": "/".join(path[:-1]),
                                  "full": " / ".join(path),
-                                 "name_en": src["name_en"],
+                                 "name_en": src["name_en"], "volume": src.get("volume", ""),
                                  "domain": urlparse(src["feed"]).hostname or "", "items": []})
     for it in fresh:
         src = next(s for s in profile.active if s["source_id"] == it["source_id"])
@@ -220,6 +240,8 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
         key = "/".join(path)
         if not src["grp"] and bare_names.count(src["name"]) > 1:
             key = f'{key}\x00{src["source_id"]}'
+        if src.get("volume"):
+            key = f'vol{src["volume"]}\x00{key}'
         buckets[key]["items"].append(it)
     sections = [b for b in buckets.values() if b["items"]]
     # 断言：装进书里的条目数必须等于收集到的条目数，分册也不许静默丢源
@@ -232,8 +254,21 @@ def run(profile, state: State, issue_id: str, fetcher: Fetcher, delivery,
     else:
         if reuse_file:
             notes.append(f"上次中断留下的成品 {Path(reuse_file).name} 与本次内容不一致，本次重新生成")
+        # 分卷：profile 给了 volume 的源按卷各自成书；没给就沿用「一期一书/按条数切册」
+        vols: list[str] = []
+        for b in sections:
+            v = str(b.get("volume") or "")
+            if v and v not in vols:
+                vols.append(v)
         try:
-            epubs = build_epub(issue_id, book_name, sections, build_dir, items_per_volume)
+            if vols:
+                epubs = []
+                for v in vols:
+                    secs = [b for b in sections if str(b.get("volume") or "") == v]
+                    epubs += build_books(issue_id, f"{book_name}-卷{v}", secs,
+                                         build_dir, items_per_volume)
+            else:
+                epubs = build_epub(issue_id, book_name, sections, build_dir, items_per_volume)
         except Exception as e:
             return _fail("build", str(e))
         epub = epubs[0]

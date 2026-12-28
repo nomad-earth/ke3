@@ -88,3 +88,18 @@ python3 tools/import_sources.py 名单.tsv --out profile.json --check
 ```
 
 它做四件事：生成合规 `source_id`、按规范化地址查重（同址 active 只留一条）、`--check` 真抓一遍报 HTTP 状态与条目数（死的源当场标死而不是留到跑的时候才失败）、与已有 profile 合并时把 `paused/dropped` 行原样保留。`--dry-run` 只体检不写文件。
+
+## 分卷：每册最多多少条，反推每册放多少源
+
+```bash
+python3 tools/plan_volumes.py 名单.tsv --out profile.json --per-volume 1000 --workers 16
+```
+
+先并发量一遍每个源 24 小时的实际产出，再按名单顺序装卷（源不劈卷），装到超过 `--per-volume`
+就开下一卷；抓不到的源标 `paused` 留在 profile 里（不删行）。跑的时候：
+
+```bash
+python3 -m ke3.cli --profile profile.json --issue 2026-12-28 --workers 16 --items-per-volume 1000
+```
+
+`--workers` 是并发抓取数：源上千个时串行跑不完一期。并发只改变"谁先抓到"，结果集合与顺序不变。
