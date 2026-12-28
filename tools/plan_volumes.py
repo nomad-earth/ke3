@@ -32,7 +32,10 @@ def read_list(path: str) -> list[dict]:
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        cols = [c.strip() for c in re.split(r"\t+|\s{3,}", line)]
+        # 有 tab 就只按 tab 切：名字里带多个空格是常事（"NDTV News -   Topstories（…）"），
+        # 按 2 个以上空格兜底会把名字劈开、把地址挤到错列。
+        cols = ([c.strip() for c in line.split("\t")] if "\t" in line
+                else [c.strip() for c in re.split(r"\s{3,}", line)])
         if len(cols) < 2:
             continue
         rows.append({"name": cols[0], "feed": cols[1],
