@@ -1,0 +1,18 @@
+# 运行产物：一律不进仓库（状态库是唯一记账处，必须留在运行机器上）
+state.db
+state.db-journal
+state.db-wal
+logs/
+build/
+outbox/
+*.epub
+
+# 真配置：源清单、令牌、SMTP 都放私有配置库
+profile.json
+secrets.env
+.env
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/

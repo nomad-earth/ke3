@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "defaults": { "window_hours": 720, "content_age_hours": 24 },
+  "sources": [
+    { "source_id": "fake-a", "name": "假源甲", "feed": "https://example.invalid/a.xml", "group": "测试/甲" },
+    { "source_id": "fake-b", "name": "Fake B", "name_en": "Fake B", "feed": "https://example.invalid/b.xml", "group": "测试/乙" },
+    { "source_id": "fake-forum", "name": "假论坛", "feed": "https://example.invalid/forum.xml", "group": "测试/论坛", "variant": "forum" }
+  ]
+}
