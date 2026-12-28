@@ -72,3 +72,19 @@ for f in tests/test_*.py; do python3 "$f"; done
 旧仓库（`kindleear-rss-push`）仍在线上运行，本仓库**不改它、不碰它**。这里是并行新建的一层内核，等它在本仓库通过全部验收、并接真实源跑通之后，才谈切换。
 
 迁移路径：源清单 → 私有配置库的 `profile.json`；历史账本 → `state.db`（迁移工具另置，不进本仓库）。
+
+## 导源：名单 → profile.json
+
+内核不认源名，源名只出现在 `profile.json`。从一份人工名单生成它是机械活，交给 `tools/import_sources.py`：
+
+```bash
+python3 tools/import_sources.py 名单.tsv --out profile.json --check
+```
+
+名单是 TSV，一行一源，`#` 开头为注释：
+
+```
+名称<TAB>地址<TAB>板块（可省）
+```
+
+它做四件事：生成合规 `source_id`、按规范化地址查重（同址 active 只留一条）、`--check` 真抓一遍报 HTTP 状态与条目数（死的源当场标死而不是留到跑的时候才失败）、与已有 profile 合并时把 `paused/dropped` 行原样保留。`--dry-run` 只体检不写文件。
